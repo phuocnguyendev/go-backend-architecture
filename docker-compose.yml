@@ -1,0 +1,155 @@
+name: backend
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: backend
+      # UTC everywhere. Storing timestamps in a local zone is the root cause of
+      # a whole genre of bugs that only appear twice a year.
+      TZ: UTC
+      PGTZ: UTC
+    command:
+      - postgres
+      # Log anything slower than 200ms so slow queries are visible in dev
+      # before they are visible in production.
+      - -c
+      - log_min_duration_statement=200
+      - -c
+      - max_connections=100
+      - -c
+      - shared_buffers=256MB
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # pg_isready, not a TCP check: the port opens before the server accepts
+      # queries, and depends_on would otherwise release too early.
+      test: ["CMD-SHELL", "pg_isready -U postgres -d backend"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "no", "--save", ""]
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    ports:
+      - "5672:5672"
+      - "15672:15672" # management UI
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    profiles: ["messaging"] # only started when async work is actually needed
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.60
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports:
+      - "16686:16686" # UI
+      - "4317:4317"   # OTLP gRPC
+    profiles: ["observability"]
+
+  # Migrations run as a one-shot job that must succeed before the API starts.
+  # This mirrors how they run in production: a pre-deploy job, never in-process.
+  migrate:
+    build:
+      context: .
+      dockerfile: deployments/docker/Dockerfile
+    entrypoint: ["/app/migrate", "up"]
+    environment:
+      APP_ENV: local
+      DB_HOST: postgres
+      DB_PASSWORD: postgres
+      AUTH_JWT_SECRET: local-development-secret-at-least-32-bytes
+      MIGRATIONS_PATH: /app/migrations
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build:
+      context: .
+      dockerfile: deployments/docker/Dockerfile
+      args:
+        VERSION: local
+    environment:
+      APP_ENV: local
+      APP_DEBUG: "true"
+      HTTP_PORT: "8080"
+      HTTP_ADMIN_PORT: "9090"
+      HTTP_CORS_ORIGINS: http://localhost:3000
+      DB_HOST: postgres
+      DB_PASSWORD: postgres
+      REDIS_ADDR: redis:6379
+      AUTH_JWT_SECRET: local-development-secret-at-least-32-bytes
+      OTEL_ENABLED: "false"
+      OTEL_EXPORTER_OTLP_ENDPOINT: jaeger:4317
+    ports:
+      - "8080:8080"
+      - "9090:9090"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  # The worker runs the SAME image as the API with a different entrypoint.
+  # Same build, same config struct, same adapters — a worker with its own
+  # configuration loader is how the two drift until a release only works if you
+  # remember to change both.
+  worker:
+    build:
+      context: .
+      dockerfile: deployments/docker/Dockerfile
+      args:
+        VERSION: local
+    entrypoint: ["/app/worker"]
+    environment:
+      APP_ENV: local
+      APP_DEBUG: "true"
+      # A different admin port, because both processes bind one on the host.
+      HTTP_ADMIN_PORT: "9091"
+      DB_HOST: postgres
+      DB_PASSWORD: postgres
+      REDIS_ADDR: redis:6379
+      AUTH_JWT_SECRET: local-development-secret-at-least-32-bytes
+      # Off by default: the outbox is still written and the relay still runs,
+      # so the machinery is exercised from day one and there is no new code
+      # path to discover when the broker is switched on.
+      RABBITMQ_ENABLED: "false"
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      OTEL_ENABLED: "false"
+    ports:
+      - "9091:9091"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  pgdata:

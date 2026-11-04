@@ -1,0 +1,30 @@
+# Normalise line endings to LF in the repository and in every working copy.
+#
+# Git for Windows defaults to core.autocrlf=true, which rewrites LF to CRLF on
+# checkout. That breaks three things here, none of them obviously:
+#
+#   - gofmt treats CRLF as unformatted, so `make check` fails on every file
+#     for anyone who clones on Windows.
+#   - The Makefile and the shell steps in the Dockerfile are read by tools
+#     that do not accept CRLF.
+#   - Every file shows as modified the moment it is touched, which buries real
+#     changes in a diff of invisible characters.
+#
+# `eol=lf` pins the working copy too, so the setting does not depend on each
+# developer's global config.
+* text=auto eol=lf
+
+# Binary files must never be transformed.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pdf binary
+*.gz  binary
+*.zip binary
+
+# Generated files, so they do not dominate a pull request's diff view. GitHub
+# collapses them by default and they are excluded from language statistics.
+go.sum          linguist-generated=true
+api/openapi/**  linguist-generated=true

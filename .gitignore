@@ -1,0 +1,21 @@
+# Secrets — the single most important line in this file.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Build output
+/bin/
+/out/
+*.exe
+
+# Test and coverage artefacts
+coverage.out
+coverage.html
+*.test
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store

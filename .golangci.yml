@@ -1,0 +1,59 @@
+run:
+  timeout: 5m
+  tests: true
+
+linters:
+  # Start from the defaults and add the ones that catch real production bugs
+  # rather than style opinions. A linter set nobody can satisfy gets disabled
+  # wholesale within a month, so this list stays deliberately short.
+  enable:
+    - errcheck      # unchecked errors: the number one source of silent failure
+    - govet
+    - staticcheck
+    - ineffassign
+    - unused
+    - bodyclose     # leaked response bodies exhaust connections under load
+    - rowserrcheck  # sql.Rows.Err() forgotten hides partial result sets
+    - sqlclosecheck
+    - contextcheck  # dropped context breaks cancellation and tracing
+    - noctx         # HTTP/SQL calls without a context cannot be cancelled
+    - errorlint     # == comparison instead of errors.Is breaks on wrapped errors
+    - gosec
+    - revive
+    - misspell
+    - goconst
+    - nakedret
+    - unconvert
+
+linters-settings:
+  errcheck:
+    check-type-assertions: true
+    exclude-functions:
+      # Deliberate fire-and-forget: a failed cache write or a failed header
+      # echo must not fail the request.
+      - (github.com/gin-gonic/gin.ResponseWriter).Write
+  gosec:
+    excludes:
+      - G104 # duplicate of errcheck
+  revive:
+    rules:
+      - name: exported
+        disabled: false
+      - name: package-comments
+        disabled: false
+  goconst:
+    min-occurrences: 4
+
+issues:
+  exclude-rules:
+    - path: _test\.go
+      linters:
+        - gosec    # hardcoded test credentials are fine
+        - goconst
+        - errcheck
+    # Generated OpenAPI docs are not ours to lint.
+    - path: api/openapi/
+      linters:
+        - revive
+  max-issues-per-linter: 0
+  max-same-issues: 0
